@@ -18,13 +18,14 @@ const PRECACHE = __PRECACHE__;
 const SHELL = PRECACHE[0];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      // cache: "reload" so a stale HTTP cache can't seed the precache.
-      .then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" })))),
-  );
+  event.waitUntil(precache());
 });
+
+async function precache() {
+  const cache = await caches.open(CACHE);
+  // cache: "reload" so a stale HTTP cache can't seed the precache.
+  await cache.addAll(PRECACHE.map((url) => new Request(url, { cache: "reload" })));
+}
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -49,7 +50,16 @@ self.addEventListener("fetch", (event) => {
   if (new URL(req.url).origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
-    event.respondWith(caches.match(SHELL).then((hit) => hit ?? fetch(req)));
+    event.respondWith(
+      caches.match(SHELL).then((hit) => {
+        if (hit) return hit;
+        // The cache was wiped under us (browser eviction, or a neighbouring site
+        // on the same origin). Install won't run again for this version, so
+        // refill here or the game would stay online-only.
+        event.waitUntil(precache().catch(() => {}));
+        return fetch(req);
+      }),
+    );
     return;
   }
   event.respondWith(cacheFirst(req));
